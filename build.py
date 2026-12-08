@@ -247,8 +247,30 @@ def asset(name):
     return f"/{name}?v={hashlib.sha256((ROOT / 'static' / name).read_bytes()).hexdigest()[:8]}"
 
 
-def page(path, title, description, body, crumbs=(), index=True, head="", scripts=""):
+def ld_json(data):
+    """A JSON-LD block for search engines; '</' is escaped so the data can't close the script."""
+    return ('<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", **data}, ensure_ascii=False,
+            separators=(",", ":")).replace("</", "<\\/") + "</script>")
+
+
+def page(path, title, description, body, crumbs=(), index=True, head="", scripts="", name=None, ld=()):
+    """crumbs: (name, path) of the places above; name: this page's own name in the breadcrumb data;
+    ld: extra JSON-LD objects (FAQ, dataset)."""
     url = f"{SITE_URL}/{path}"
+    blocks = list(ld)
+    if name:
+        trail_items = [("Domov", "")] + list(crumbs) + [(name, path)]
+        blocks.append({"@type": "BreadcrumbList", "itemListElement": [
+            {"@type": "ListItem", "position": i, "name": n, "item": f"{SITE_URL}/{p}"} for i, (n, p) in enumerate(trail_items, 1)]})
+    meta = (f'<meta name="theme-color" content="#10202f">\n'
+            f'<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">\n'
+            f'<link rel="preload" href="/fonts/nunito-sans-latin.woff2" as="font" type="font/woff2" crossorigin>\n'
+            f'<meta property="og:type" content="website"><meta property="og:site_name" content="{SITE_NAME}"><meta property="og:locale" content="sl_SI">\n'
+            f'<meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(description)}">\n'
+            f'<meta property="og:url" content="{esc(url)}"><meta property="og:image" content="{SITE_URL}/og.png">'
+            f'<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">\n'
+            f'<meta name="twitter:card" content="summary_large_image">'
+            + "".join("\n" + ld_json(b) for b in blocks))
     trail = "".join(f'<a href="/{esc(p)}">{esc(t)}</a> › ' for t, p in crumbs)
     links = "".join(f'<a href="/{p}"{" aria-current=page" if p == path else ""}>{t}</a>' for t, p in NAV)
     return f"""<!doctype html>
@@ -257,7 +279,8 @@ def page(path, title, description, body, crumbs=(), index=True, head="", scripts
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(description)}">
 <link rel="canonical" href="{esc(url)}">{'' if index else chr(10) + '<meta name="robots" content="noindex,follow">'}
-<link rel="stylesheet" href="{asset('style.css')}">{head}
+<link rel="stylesheet" href="{asset('style.css')}">
+{meta}{head}
 </head><body{f' data-streetview-key="{esc(STREETVIEW_KEY)}"' if STREETVIEW_KEY else ''}>
 <header><div class="bar">{BRAND}<nav class="menu">{links}</nav>
 <form class="search" action="/" role="search"><input name="q" type="search" placeholder="Ulica, kraj ali občina" aria-label="Iskanje"></form></div></header>
@@ -501,8 +524,28 @@ def sale_table(rows, show_town, limit=None, title="Prodaje", note=True):
 <tbody>{''.join(row(s) for s in shown)}</tbody></table></div>{more}"""
 
 
+def rows_year(rows):
+    return rows[-1]["day"][:4]
+
+
 def intro(where, rows):
     return f'<p class="lead">{sold(len(rows))} stanovanj in hiš {esc(where)} od {day(rows[-1]["day"])} do {day(rows[0]["day"])}.</p>'
+
+
+def headline(rows, since):
+    """(word, median €/m², 'v zadnjem letu' or '') for the place's main kind, for titles and descriptions."""
+    kind = main_kind(rows)
+    recent = [per_m2(s) for s in rows if s["kind"] == kind and s["day"] >= since]
+    v, when = (recent, " v zadnjem letu") if len(recent) >= 3 else (m2_of(rows, kind), "")
+    return ("stanovanj" if kind == "stanovanje" else "hiš"), statistics.median(v), when
+
+
+def nearby(title, items):
+    """Links to related places (name, path, number of sales), so readers and search engines find them."""
+    if not items:
+        return ""
+    return f'<h2>{title}</h2><nav class="links">' + "".join(
+        f'<a href="/{esc(p)}">{esc(n)} <span>{n_}</span></a>' for n, p, n_ in items) + "</nav>"
 
 
 def write(out, path, content, name="index.html"):
@@ -542,9 +585,10 @@ def faq():
 
 def home(rows, stats, munis, since):
     return page(
-        "", "Prodajne cene stanovanj in hiš v Sloveniji – cenenepremicnin.si",
-        "Dejanske prodajne cene stanovanj in hiš v Sloveniji po ulicah, krajih in občinah, iz uradne evidence trga nepremičnin. Brezplačno.",
-        f"""<section class="hero"><h1>Za koliko so se v resnici prodala stanovanja in hiše<small>Slovenija, po ulicah, krajih in občinah</small></h1>
+        "", "Cene nepremičnin v Sloveniji: dejanske prodajne cene stanovanj in hiš",
+        f"Cene nepremičnin po ulicah, krajih in občinah: {sold(len(rows))} stanovanj in hiš iz uradne evidence trga nepremičnin GURS, "
+        f"mediana {eur(stats['stanovanje']['m2_recent'] or stats['stanovanje']['m2'])} na m² za stanovanja, osveženo vsak teden.",
+        f"""<section class="hero"><h1>Za koliko so se v resnici prodala stanovanja in hiše<small>Cene nepremičnin v Sloveniji, po ulicah, krajih in občinah</small></h1>
 <p class="lead"><b>{sold(len(rows))}</b> od {day(rows[-1]['day'])} do {day(rows[0]['day'])}, iz uradne evidence Geodetske uprave.
 Oglasi kažejo, koliko prodajalci želijo. Tu je, koliko so kupci plačali.</p>
 <form class="big-search" action="/" role="search"><input id="q" name="q" type="search" autocomplete="off"
@@ -557,7 +601,9 @@ placeholder="Vpišite ulico, kraj ali občino, npr. Celovška cesta" aria-label=
 {sale_table(rows, True, 15, "Zadnje vpisane prodaje", note=False)}
 {places('Občine', munis)}
 {faq()}""",
-        scripts="")
+        ld=({"@type": "WebSite", "name": SITE_NAME, "url": f"{SITE_URL}/", "inLanguage": "sl"},
+            {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}}
+                                                for q, a in FAQ]}))
 
 
 def map_page(rows):
@@ -642,6 +688,13 @@ def rankings(rows, munis, towns, since):
 
 
 def about_data(rows):
+    dataset = {"@type": "Dataset", "name": "Prodajne cene stanovanj in hiš v Sloveniji",
+               "description": "Tržne prodaje stanovanj in hiš v Sloveniji po občinah, krajih in ulicah, z datumom, velikostjo, "
+                              "letom gradnje in ceno, iz Evidence trga nepremičnin Geodetske uprave RS.",
+               "url": f"{SITE_URL}/o-podatkih/", "inLanguage": "sl", "license": "https://creativecommons.org/licenses/by/4.0/",
+               "isAccessibleForFree": True, "temporalCoverage": f"{rows[-1]['day']}/{rows[0]['day']}",
+               "spatialCoverage": {"@type": "Place", "name": "Slovenija"},
+               "creator": {"@type": "Organization", "name": "Geodetska uprava Republike Slovenije", "url": "https://www.e-prostor.gov.si/"}}
     return page(
         "o-podatkih/", "O podatkih – cenenepremicnin.si",
         "Od kod so podatki o prodajnih cenah nepremičnin, katere prodaje so upoštevane in kako so izračunane mediane.",
@@ -671,7 +724,7 @@ stanovanjem. Kupci in prodajalci v javnih podatkih niso navedeni. Na zemljevidu 
 <h2>Omejitve</h2>
 <p>Javni podatki ne vsebujejo nadstropja, števila sob ali stanja nepremičnine, zato je cena posamezne prodaje lahko
 precej drugačna od mediane kraja. Podatki so informativni in niso cenitev.</p>
-</div>""")
+</div>""", ld=(dataset,))
 
 
 def not_found():
@@ -699,12 +752,15 @@ def build(out, rows):
         m_rows = sorted((s for t in towns.values() for st in t.values() for s in st), key=lambda s: s["day"], reverse=True)
         munis.append((m, m_path, m_rows))
         town_items = []
+        top_towns = sorted(((n, st) for n, st in towns.items() if sum(map(len, st.values())) >= INDEX_MIN),
+                           key=lambda i: -sum(map(len, i[1].values())))[:13]
         for t, streets in towns.items():
             t_path = f"{m_path}{slug(t)}/"
             t_rows = sorted((s for st in streets.values() for s in st), key=lambda s: s["day"], reverse=True)
             town_items.append((t, t_path, t_rows))
             all_towns.append((t if t == m else f"{t} ({m})", t_path, t_rows))
             street_items = []
+            top_streets = sorted(((n, r) for n, r in streets.items() if n and len(r) >= INDEX_MIN), key=lambda i: -len(i[1]))[:13]
             for st_name, st_rows in streets.items():
                 if not st_name:
                     continue
@@ -712,52 +768,61 @@ def build(out, rows):
                 street_items.append((st_name, st_path, st_rows))
                 indexed = len(st_rows) >= INDEX_MIN
                 where = f"{st_name}, {t}"
+                word, med, when = headline(st_rows, since)
+                others = [(n, f"{t_path}{slug(n)}/", len(r)) for n, r in top_streets if n != st_name][:12]
                 write(out, st_path, page(
-                    st_path, f"{where}: prodajne cene stanovanj in hiš",
-                    f"Za koliko so se dejansko prodala stanovanja in hiše na naslovu {where}: {sold(len(st_rows))} z datumi, velikostmi in cenami na m².",
+                    st_path, f"{where}: cene stanovanj in hiš, {num(med)} €/m²",
+                    f"{sold(len(st_rows)).capitalize()} na naslovu {where} od {rows_year(st_rows)}: mediana cene {word} {eur(med)} na m²{when}. "
+                    f"Datum, velikost, leto gradnje in cena vsake prodaje.",
                     f"<h1>{esc(st_name)}<small>{esc(t)}, občina {esc(m)}</small></h1>{intro('na tej ulici', st_rows)}"
                     f"{figures(summary(st_rows, since))}{comparison('na tej ulici', st_rows, f'v kraju {t}', t_rows, since)}"
                     f"{map_link(st_rows, st_path)}{charts(st_name, st_rows, t, t_rows)}{facts(st_rows, since)}"
-                    f"{sale_table(st_rows, False)}{by_year(st_rows)}",
-                    crumbs=((m, m_path), (t, t_path)), index=indexed))
+                    f"{sale_table(st_rows, False)}{by_year(st_rows)}{nearby(f'Druge ulice v kraju {esc(t)}', others)}",
+                    crumbs=((m, m_path), (t, t_path)), index=indexed, name=st_name))
                 search.append([st_name, t, st_path, len(st_rows)])
                 if indexed:
-                    sitemap.append(st_path)
+                    sitemap.append((st_path, st_rows[0]["day"]))
             listing = sale_table(t_rows, False, None if len(t_rows) <= TABLE_MAX else TABLE_MAX)
             parent = (f"v občini {m}", m_rows, m) if len(t_rows) < 0.8 * len(m_rows) else ("v Sloveniji", rows, "Slovenija")
+            word, med, when = headline(t_rows, since)
+            others = [(n, f"{m_path}{slug(n)}/", sum(map(len, st.values()))) for n, st in top_towns if n != t][:12]
             write(out, t_path, page(
-                t_path, f"{t}: prodajne cene stanovanj in hiš" + (f" ({m})" if m != t else ""),
-                f"Dejanske prodajne cene nepremičnin v kraju {t}: {sold(len(t_rows))} stanovanj in hiš, cene na m² po ulicah in letih.",
+                t_path, f"{t}: cene stanovanj in hiš, {num(med)} €/m²" + (f" ({m})" if m != t else ""),
+                f"Dejanske prodajne cene nepremičnin v kraju {t}: mediana cene {word} {eur(med)} na m²{when}, "
+                f"{sold(len(t_rows))} od {rows_year(t_rows)}, cene po ulicah in letih.",
                 f"<h1>{esc(t)}<small>občina {esc(m)}</small></h1>{intro('v kraju ' + t, t_rows)}{figures(summary(t_rows, since))}"
                 f"{comparison(f'v kraju {t}', t_rows, parent[0], parent[1], since)}{map_link(t_rows, t_path)}"
                 f"{charts(t, t_rows, parent[2], parent[1])}{facts(t_rows, since)}"
-                f"{places('Ulice', street_items)}{listing}{by_year(t_rows)}",
-                crumbs=((m, m_path),), index=len(t_rows) >= INDEX_MIN))
+                f"{places('Ulice', street_items)}{listing}{by_year(t_rows)}{nearby(f'Drugi kraji v občini {esc(m)}', others)}",
+                crumbs=((m, m_path),), index=len(t_rows) >= INDEX_MIN, name=t))
             search.append([t, f"občina {m}" if m != t else "kraj", t_path, len(t_rows)])
             if len(t_rows) >= INDEX_MIN:
-                sitemap.append(t_path)
+                sitemap.append((t_path, t_rows[0]["day"]))
+        word, med, when = headline(m_rows, since)
         write(out, m_path, page(
-            m_path, f"Občina {m}: prodajne cene stanovanj in hiš",
-            f"Za koliko se prodajajo stanovanja in hiše v občini {m}: {sold(len(m_rows))}, cene na m² po krajih in letih.",
+            m_path, f"Občina {m}: cene stanovanj in hiš, {num(med)} €/m²",
+            f"Za koliko se prodajajo stanovanja in hiše v občini {m}: mediana cene {word} {eur(med)} na m²{when}, "
+            f"{sold(len(m_rows))} od {rows_year(m_rows)}, cene po krajih in letih.",
             f"<h1>Občina {esc(m)}</h1>{intro('v občini ' + m, m_rows)}{figures(summary(m_rows, since))}"
             f"{comparison(f'v občini {m}', m_rows, 'v Sloveniji', rows, since)}{map_link(m_rows, m_path)}"
             f"{charts(m, m_rows, 'Slovenija', rows)}{facts(m_rows, since)}"
-            f"{places('Kraji', town_items)}{sale_table(m_rows, True, TABLE_MAX)}{by_year(m_rows)}"))
+            f"{places('Kraji', town_items)}{sale_table(m_rows, True, TABLE_MAX)}{by_year(m_rows)}", name=f"Občina {m}"))
         search.append([m, "občina", m_path, len(m_rows)])
-        sitemap.append(m_path)
+        sitemap.append((m_path, m_rows[0]["day"]))
 
     write(out, "", home(rows, summary(rows, since), munis, since))
     write(out, "zemljevid/", map_page(rows))
     write(out, "lestvice/", rankings(rows, munis, all_towns, since))
     write(out, "o-podatkih/", about_data(rows))
     write(out, "", not_found(), "404.html")
-    sitemap[:0] = ["", "zemljevid/", "lestvice/", "o-podatkih/"]
+    sitemap[:0] = [(p, rows[0]["day"]) for p in ("", "zemljevid/", "lestvice/", "o-podatkih/")]
 
     (out / "map.json").write_text(map_data(rows), encoding="utf-8")
     (out / "search.json").write_text(json.dumps(search, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "".join(f"<url><loc>{esc(SITE_URL)}/{esc(p)}</loc></url>\n" for p in sitemap) + "</urlset>\n", encoding="utf-8")
+        + "".join(f"<url><loc>{esc(SITE_URL)}/{esc(p)}</loc><lastmod>{d}</lastmod></url>\n" for p, d in sitemap) + "</urlset>\n",
+        encoding="utf-8")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8")
     files = sum(1 for _ in out.rglob("*") if _.is_file())
     print(f"{len(rows)} sales -> {len(search)} pages ({len(sitemap)} in the sitemap), {files} files in {out}")
