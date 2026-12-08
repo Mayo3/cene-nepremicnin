@@ -37,9 +37,16 @@
       list.append(li);
     }
     if (!found.length) list.innerHTML = '<li><a href="#">Ni zadetkov</a></li>';
+    clearTimeout(logTimer);
+    logTimer = setTimeout(() => window.track && window.track("search", { q: box.value.trim().slice(0, 60), n: found.length }), 1500);
   }
+  let logTimer = null;
 
   box.addEventListener("input", show);
+  list.addEventListener("click", (ev) => {
+    const a = ev.target.closest("a");
+    if (a && window.track) window.track("pick", { q: box.value.trim().slice(0, 60), to: a.getAttribute("href") });
+  });
   const q = new URLSearchParams(location.search).get("q");
   if (q) { box.value = q; show(); }
 })();

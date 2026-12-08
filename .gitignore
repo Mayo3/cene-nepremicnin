@@ -2,3 +2,7 @@ public/
 data/
 __pycache__/
 preview/
+.streetview-key
+.stats-key
+logs/
+.wrangler/

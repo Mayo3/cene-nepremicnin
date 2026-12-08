@@ -1,0 +1,12 @@
+# Cloudflare Pages project: the site in public/ (built by build.py) and the functions in functions/.
+# Publish with publish.ps1. The secret STATS_KEY (password for /api/stats) is set with
+#   wrangler pages secret put STATS_KEY --project-name cenenepremicnin
+name = "cenenepremicnin"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"
+
+# visitor events for /api/stats (schema.sql)
+[[d1_databases]]
+binding = "DB"
+database_name = "cenenepremicnin-stats"
+database_id = "23e1ef96-446a-445e-9f8d-0200690350a8"

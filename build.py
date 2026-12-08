@@ -293,7 +293,7 @@ def page(path, title, description, body, crumbs=(), index=True, head="", scripts
 <nav>{links}<a href="/">Iskanje</a></nav></div>
 <p>Vir podatkov: Geodetska uprava RS, Evidenca trga nepremičnin (javni geodetski podatki, CC BY 4.0),
 osveženo {day(date.today().isoformat())}. Cene hiš vključujejo zemljišče. Podatki so informativni.</p></div></footer>
-<script src="{asset('search.js')}" defer></script><script src="{asset('photo.js')}" defer></script>{scripts}
+<script src="{asset('stats.js')}" defer></script><script src="{asset('search.js')}" defer></script><script src="{asset('photo.js')}" defer></script>{scripts}
 </body></html>"""
 
 

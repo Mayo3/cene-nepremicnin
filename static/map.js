@@ -115,6 +115,7 @@
     more.hidden = shown >= found.length;
   }
 
+  let logTimer = null;
   function saveToAddress() {
     const p = new URLSearchParams();
     const put = (key, value) => { if (value !== "") p.set(key, value); };
@@ -128,6 +129,8 @@
     const q = p.toString().replace(/%2F/g, "/");
     history.replaceState(history.state, "", location.pathname + (q ? "?" + q : "") + location.hash);
     clear.hidden = !q;
+    clearTimeout(logTimer);
+    logTimer = setTimeout(() => window.track && window.track("filter", { f: q.slice(0, 200), n: found.length }), 2500);
   }
 
   function refresh() {
@@ -231,6 +234,7 @@
   // above it, scrolling if need be.
   function showBuilding(b, zoom = map.getZoom()) {
     if (openPopup) openPopup.remove();
+    if (window.track) window.track("building");
     map.easeTo({ center: [b[0], b[1]], zoom, offset: [0, el.clientHeight / 2 - 70] });
     openPopup = new maplibregl.Popup({ maxWidth: "340px", anchor: "bottom", focusAfterOpen: false })
       .setLngLat([b[0], b[1]]).setDOMContent(popup(b)).addTo(map);

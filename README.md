@@ -59,16 +59,28 @@ About 11,000 files: under Cloudflare Pages' 20,000-file limit per deployment.
 
 ## Publishing
 
-`.github/workflows/build.yml` rebuilds the site every Tuesday morning (GURS updates weekly), on a
-manual run, and when the code changes, and publishes `public/` to the Cloudflare Pages project
-`cenenepremicnin` (created on the first run). It needs the repository secrets
-`CLOUDFLARE_API_TOKEN` (permission Account → Cloudflare Pages → Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+`publish.ps1` downloads GURS's latest sales, builds the site and publishes `public/` and `functions/` to the
+Cloudflare Pages project `cenenepremicnin` with wrangler (`wrangler.toml`). It runs on the owner's PC every Tuesday
+from Windows Task Scheduler (task "cenenepremicnin weekly"), because since November 2026 GURS answers GitHub's
+servers with 403 Forbidden; `.github/workflows/build.yml` is kept for manual runs only. Logs are in `logs/`.
 
-For building photos, also add the secret `STREETVIEW_KEY`: a Google Cloud API key with the Street View
-Static API enabled. The key is visible in the page, so restrict it to the API and to the site's
-address, and set a daily quota in Google Cloud so that costs can't run away.
+Needs Python 3, `npm install -g wrangler` and `wrangler login` (Pages and D1 access), and two local files that git
+ignores: `.streetview-key` (the Google Street View key for building photos; it is public in every page, so restrict it
+to the site's address in Google Cloud and set a daily quota) and `.stats-key` (the password for the statistics page).
 
-The site is then at `cenenepremicnin.pages.dev`. For `cenenepremicnin.si`: add the domain to
-Cloudflare (Websites → Add a site, free plan), set the nameservers it gives at the .si registrar,
-then Workers & Pages → cenenepremicnin → Custom domains → add `cenenepremicnin.si` (and `www`).
-Finally submit `https://cenenepremicnin.si/sitemap.xml` in Google Search Console.
+The site is at `cenenepremicnin.si` (Cloudflare, custom domain of the Pages project). Google Search Console has the
+property `https://cenenepremicnin.si/`, verified by `static/google3cd5227193bf5580.html` (keep that file), with the
+sitemap submitted.
+
+## Statistics
+
+- **Cloudflare Web Analytics** (enabled on the Pages project): visitors, pages, sources, countries, devices, speed.
+  No cookies.
+- **Own events** (`static/stats.js` → `functions/api/e.js` → D1 database `cenenepremicnin-stats`, table in
+  `schema.sql`): page views, time on page and how far down it was read, searches and searches without a result,
+  which result was opened, map filters, opened buildings, photos, chart tabs and which links lead on. No cookies, no
+  ids, no IP addresses.
+- **The page:** `https://cenenepremicnin.si/api/stats?key=<.stats-key>&days=30` (`functions/api/stats.js`).
+  The password is the Pages secret `STATS_KEY`; set it with
+  `printf '%s' "$(cat .stats-key)" | wrangler pages secret put STATS_KEY --project-name cenenepremicnin`
+  and deploy again.

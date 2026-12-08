@@ -49,6 +49,7 @@
         const td = opened.insertCell();
         td.colSpan = row.cells.length;
         td.append(window.buildingPhoto(row.dataset.at, address));
+        if (window.track) window.track("photo");
         row.after(opened);
       }
       button.setAttribute("aria-expanded", String(!!opened));

@@ -4,13 +4,10 @@ name: build
 # to Cloudflare Pages as "cenenepremicnin". Needs the secrets CLOUDFLARE_API_TOKEN (Account →
 # Cloudflare Pages → Edit) and CLOUDFLARE_ACCOUNT_ID.
 
+# Since November 2026 GURS answers GitHub's servers with 403 Forbidden, so the weekly build runs on the owner's PC
+# instead (publish.ps1, Windows Task Scheduler). This workflow is kept for manual runs, should GURS allow it again.
 on:
-  schedule:
-    - cron: "30 4 * * 2" # 05:30 CET / 06:30 CEST
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ["build.py", "static/**", ".github/workflows/build.yml"]
 
 concurrency:
   group: build
