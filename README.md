@@ -62,7 +62,9 @@ About 11,000 files: under Cloudflare Pages' 20,000-file limit per deployment.
 `publish.ps1` downloads GURS's latest sales, builds the site and publishes `public/` and `functions/` to the
 Cloudflare Pages project `cenenepremicnin` with wrangler (`wrangler.toml`). It runs on the owner's PC every Tuesday
 from Windows Task Scheduler (task "cenenepremicnin weekly"), because since November 2026 GURS answers GitHub's
-servers with 403 Forbidden; `.github/workflows/build.yml` is kept for manual runs only. Logs are in `logs/`.
+servers with 403 Forbidden. `.github/workflows/build.yml` still runs on GitHub (weekly and on pushes to
+`build.py` or `static/`) and fails at the download, before it publishes anything; to stop it, remove its `schedule`
+and `push` triggers (needs a GitHub login with the `workflow` scope) or disable it under Actions. Logs are in `logs/`.
 
 Needs Python 3, `npm install -g wrangler` and `wrangler login` (Pages and D1 access), and two local files that git
 ignores: `.streetview-key` (the Google Street View key for building photos; it is public in every page, so restrict it
