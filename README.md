@@ -46,8 +46,10 @@ to a particular home. The register's buyers and sellers are not public and never
 - `/lestvice/` – municipalities and towns ranked by €/m² over the last two years
 - `/o-podatkih/` – where the data comes from and what is left out
 
-Price charts are inline SVG drawn by `build.py` (by quarter where a place has 200+ sales, else by
-year). Headings use Source Serif 4, self-hosted in `static/fonts/` (SIL Open Font License).
+Price charts are inline SVG bar charts drawn by `build.py` (by quarter where a place has 200+ sales, else by
+year), coloured teal (cheaper) to yellow to coral (dearer); the surrounding area is drawn as faded bars, and tabs
+switch between flats and houses. The look is a dark navy theme in Nunito Sans, self-hosted in `static/fonts/`
+(SIL Open Font License); the map uses OpenFreeMap's dark "fiord" style.
 
 Streets or towns with fewer than 3 sales get a page marked `noindex` and are left out of
 `sitemap.xml`, so search engines see only pages with real content. Set `SITE_URL` to the site's

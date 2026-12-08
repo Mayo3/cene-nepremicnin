@@ -7,7 +7,7 @@
   const el = document.getElementById("map");
   if (!el || !window.maplibregl) return;
   const BINS = [1500, 2500, 3500, 4500, 5500];                                 // kept in step with MAP_BINS in build.py
-  const COLORS = ["#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"];
+  const COLORS = ["#3cc6b5", "#80cfa2", "#c4d88f", "#e8c57e", "#ed976d", "#f2695d"];   // teal -> yellow -> coral, as MAP_COLORS in build.py
   const PAGE = 100;                                                            // rows added to the list at a time
   const $ = (id) => document.getElementById(id);
   const placeBox = $("place"), placeList = $("place-list"), kindBox = $("kind"), periodBox = $("period");
@@ -26,7 +26,7 @@
   const params = new URLSearchParams(location.search);
   const hadView = location.hash.length > 1;     // a shared link keeps its view; otherwise the map goes to the place
   const map = new maplibregl.Map({
-    container: el, style: "https://tiles.openfreemap.org/styles/positron", hash: true,
+    container: el, style: "https://tiles.openfreemap.org/styles/fiord", hash: true,
     center: [14.85, 46.12], zoom: 7.4, minZoom: 6.5, maxBounds: [[12.4, 44.9], [17.4, 47.3]],
     customAttribution: 'Prodaje: <a href="https://www.e-prostor.gov.si/">GURS, ETN</a> (CC BY 4.0)',
   });
@@ -318,7 +318,7 @@
       paint: {
         "circle-color": ["step", ["get", "m"], COLORS[0], ...BINS.flatMap((b, i) => [b, COLORS[i + 1]])],
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 7, 2, 11, 3, 15, 6, 18, 10],
-        "circle-stroke-color": "#ffffff",
+        "circle-stroke-color": "#10202f",
         "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 10, 0, 13, 1.5],
       },
     }, labels && labels.id);

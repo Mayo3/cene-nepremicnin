@@ -10,6 +10,7 @@ Set SITE_URL for canonical links and the sitemap. Standard library only.
 """
 import csv
 import html
+import http.client
 import io
 import functools
 import hashlib
@@ -51,15 +52,19 @@ def download(year):
     CACHE.mkdir(exist_ok=True)
     path = CACHE / f"ETN_{year}.zip"
     if not path.exists() or time.time() - path.stat().st_mtime > 6 * 86400:
-        for attempt in range(3):                  # GURS's service fails now and then
+        for attempt in range(5):                  # GURS's service fails now and then
             try:
                 with urllib.request.urlopen(f"{API}/file?filterParam=DRZAVA&filterValue=1&filterYear={year}", timeout=60) as r:
                     link = json.load(r)["url"]    # a short-lived link to the zip
-                with urllib.request.urlopen(link, timeout=300) as r:
-                    path.write_bytes(r.read())
+                part = path.with_suffix(".part")  # a cut-off download must never be cached as the zip
+                with urllib.request.urlopen(link, timeout=300) as r, open(part, "wb") as f:
+                    shutil.copyfileobj(r, f)
+                zipfile.ZipFile(part).close()     # raises if the zip is incomplete
+                part.replace(path)
                 break
-            except (OSError, ValueError, KeyError) as e:   # network error, or an error page instead of the link
-                if attempt == 2:
+            except (OSError, ValueError, KeyError, http.client.HTTPException, zipfile.BadZipFile) as e:
+                # network error, connection cut mid-download, or an error page instead of the link
+                if attempt == 4:
                     raise
                 print(f"{year}: download failed ({e}), trying again in 30 s")
                 time.sleep(30)
@@ -260,11 +265,11 @@ def page(path, title, description, body, crumbs=(), index=True, head="", scripts
 {f'<nav class="crumbs">{trail}</nav>' if trail else ''}
 {body}
 </main>
-<footer><div class="cols">
+<footer><div><div class="cols">
 <div>{BRAND}<p>Prodajne cene stanovanj in hiš v Sloveniji po ulicah, krajih in občinah.</p></div>
 <nav>{links}<a href="/">Iskanje</a></nav></div>
 <p>Vir podatkov: Geodetska uprava RS, Evidenca trga nepremičnin (javni geodetski podatki, CC BY 4.0),
-osveženo {day(date.today().isoformat())}. Cene hiš vključujejo zemljišče. Podatki so informativni.</p></footer>
+osveženo {day(date.today().isoformat())}. Cene hiš vključujejo zemljišče. Podatki so informativni.</p></div></footer>
 <script src="{asset('search.js')}" defer></script><script src="{asset('photo.js')}" defer></script>{scripts}
 </body></html>"""
 
@@ -298,9 +303,9 @@ def figures(st):
     for word, typical, s in (("Stanovanja", "Tipično stanovanje", st["stanovanje"]), ("Hiše", "Tipična hiša", st["hisa"])):
         if s["n"]:
             recent = s["m2_recent"] is not None
-            out.append(fig(f"{word}, cena na m²", eur(s["m2_recent"] if recent else s["m2"]),
+            out.append(fig(f"{word} €/m²", f'{num(s["m2_recent"] if recent else s["m2"])}<small>€/m²</small>',
                            f"mediana zadnjih 12 mesecev, {sold(s['n_recent'])}" if recent else f"mediana vseh let, {sold(s['n'])}"))
-            out.append(fig(typical, eur(s["price"]), f"mediana, {s['area']:.0f} m²"))
+            out.append(fig(typical, f'{num(s["price"])}<small>€</small>', f"mediana, {s['area']:.0f} m²"))
     return f'<dl class="figures">{"".join(out)}</dl>'
 
 
@@ -342,52 +347,109 @@ def period_name(t, quarterly):
     return f"{int((t % 1) * 4) + 1}. četrtletje {int(t)}" if quarterly else str(int(t))
 
 
-def trend(lines):
-    """Line chart of the median €/m². lines: (label, rows, kind); the first is the place itself, the others
-    are drawn as references. By quarter when the place has enough sales, otherwise by year."""
-    label0, rows0, kind0 = lines[0]
-    quarterly = len(m2_of(rows0, kind0)) >= 200
-    series = [(label, periods(rows, kind, quarterly)) for label, rows, kind in lines]
-    series = [(label, p) for label, p in series if len(p) >= 2]
-    if not series or series[0][0] != label0:
+SCALE = ((0x3c, 0xc6, 0xb5), (0xe6, 0xdc, 0x86), (0xf2, 0x69, 0x5d))   # teal -> yellow -> coral, kept in step with style.css
+
+
+def color(f):
+    """The site's scale at f in 0..1: teal for cheaper, yellow for middle, coral for dearer."""
+    f = min(max(f, 0.0), 1.0) * (len(SCALE) - 1)
+    i = min(int(f), len(SCALE) - 2)
+    a, b, k = SCALE[i], SCALE[i + 1], f - i
+    return "#" + "".join(f"{round(x + (y - x) * k):02x}" for x, y in zip(a, b))
+
+
+def bars(label, rows, kind, ref_label=None, ref_rows=None):
+    """Bar chart of the median €/m² by quarter (enough sales) or by year. Bars are coloured from teal for the
+    place's cheapest period to coral for its dearest; the bigger place around it is drawn as faded bars behind."""
+    quarterly = len(m2_of(rows, kind)) >= 200
+    own = periods(rows, kind, quarterly)
+    if len(own) < 2:
         return ""
-    W, H, L, R, T, B = 720, 270, 64, 128, 12, 32
-    ts = [t for _, p in series for t, _, _ in p]
-    vs = [v for _, p in series for _, v, _ in p]
+    ref = periods(ref_rows, kind, quarterly) if ref_rows is not None else []
+    W, H, L, R, T, B = 720, 310, 52, 8, 14, 30
+    ts = [t for t, _, _ in own + ref]
     t0, t1 = math.floor(min(ts)), math.ceil(max(ts))
-    step = next(s for s in (100, 200, 250, 500, 1000, 2000, 5000) if (max(vs) - min(vs)) / s <= 4)
-    lo, hi = math.floor(min(vs) / step) * step, math.ceil(max(vs) / step) * step
-    hi += step if hi == lo else 0
+    top = max(v for _, v, _ in own + ref)
+    step = next(s for s in (250, 500, 1000, 1500, 2000, 2500, 5000) if top / s <= 5)
+    hi = math.ceil(top / step) * step
+    slots = (t1 - t0) * (4 if quarterly else 1)
+    slot = (W - L - R) / slots
     x = lambda t: L + (t - t0) / (t1 - t0) * (W - L - R)
-    y = lambda v: T + (hi - v) / (hi - lo) * (H - T - B)
+    y = lambda v: T + (hi - v) / hi * (H - T - B)
     svg = []
-    for v in range(lo, hi + 1, step):
+    for v in range(0, hi + 1, step):
         svg.append(f'<line class="grid" x1="{L}" x2="{W - R}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
-                   f'<text class="tick" x="{L - 8}" y="{y(v):.1f}" dominant-baseline="middle" text-anchor="end">{num(v)}</text>')
+                   f'<text class="tick" x="{L - 10}" y="{y(v):.1f}" dominant-baseline="middle" text-anchor="end">{num(v)}</text>')
     for yr in range(t0, t1):
-        svg.append(f'<text class="tick" x="{x(yr + 0.5):.1f}" y="{H - 8}" text-anchor="middle">{yr}</text>')
-    ends = []
-    for i, (label, p) in enumerate(series):
-        cls = "s1" if i == 0 else "ref"
-        d = "M" + " L".join(f"{x(t):.1f},{y(v):.1f}" for t, v, _ in p)
-        svg.append(f'<path class="line {cls}" d="{d}"/>')
-        for t, v, n in p:
-            if not quarterly:
-                svg.append(f'<circle class="dot {cls}" cx="{x(t):.1f}" cy="{y(v):.1f}" r="4"/>')
-            svg.append(f'<circle class="hit" cx="{x(t):.1f}" cy="{y(v):.1f}" r="9"><title>{esc(label)}, '
-                       f'{period_name(t, quarterly)}: {eur(v)} na m² ({sold(n)})</title></circle>')
-        ends.append([y(p[-1][1]), x(p[-1][0]), label, cls])
-    ends.sort()
-    for a, b in zip(ends, ends[1:]):      # keep end labels from overlapping
-        b[0] = max(b[0], a[0] + 18)
-    for ey, ex, label, cls in ends:
-        short = label if len(label) <= 11 else label[:10].rstrip() + "…"
-        svg.append(f'<text class="end {cls}" x="{ex + 10:.1f}" y="{ey:.1f}" dominant-baseline="middle">{esc(short)}</text>')
-    word = ("stanovanj " if kind0 == "stanovanje" else "hiš ") if len({k for _, _, k in lines}) == 1 else ""
-    legend = "".join(f'<span><i class="{"s1" if i == 0 else "ref"}"></i>{esc(label)}</span>' for i, (label, _) in enumerate(series))
-    return f"""<figure class="chart"><figcaption><b>Mediana cene {word}na m²</b><span>po {'četrtletjih' if quarterly else 'letih'}</span>
+        svg.append(f'<text class="tick xt" x="{x(yr + 0.5):.1f}" y="{H - 6}" text-anchor="middle">{yr}</text>')
+    def bar(t, v, w, cls, fill, title):
+        h = max(y(0) - y(v), 2)
+        style = f' fill="{fill}"' if fill else ""
+        return (f'<rect class="{cls}" x="{x(t) - w / 2:.1f}" y="{y(0) - h:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{w / 2:.1f}"{style}>'
+                f'<title>{title}</title></rect>')
+    for t, v, n in ref:
+        svg.append(bar(t, v, slot * 0.84, "ref", "", f"{esc(ref_label)}, {period_name(t, quarterly)}: {eur(v)} na m² ({sold(n)})"))
+    lo_v, hi_v = min(v for _, v, _ in own), max(v for _, v, _ in own)
+    for t, v, n in own:
+        svg.append(bar(t, v, slot * 0.5, "bar", color((v - lo_v) / (hi_v - lo_v) if hi_v > lo_v else 0.5),
+                       f"{esc(label)}, {period_name(t, quarterly)}: {eur(v)} na m² ({sold(n)})"))
+    word = "stanovanj" if kind == "stanovanje" else "hiš"
+    legend = f'<span><i></i>{esc(label)}</span>' + (f'<span><i class="ref"></i>{esc(ref_label)}</span>' if ref else "")
+    return f"""<figure class="chart"><figcaption><b>Mediana cene {word} na m²</b><span>po {'četrtletjih' if quarterly else 'letih'}</span>
 <span class="legend">{legend}</span></figcaption>
-<svg viewBox="0 0 {W} {H}" role="img" aria-label="Mediana cene {word}na m² po {'četrtletjih' if quarterly else 'letih'}">{''.join(svg)}</svg></figure>"""
+<svg viewBox="0 0 {W} {H}" role="img" aria-label="Mediana cene {word} na m² po {'četrtletjih' if quarterly else 'letih'}">{''.join(svg)}</svg></figure>"""
+
+
+def charts(label, rows, ref_label=None, ref_rows=None):
+    """Bar charts for flats and houses, with tabs to switch between them when there are both."""
+    shown = [(word, c) for word, kind in (("Stanovanja", "stanovanje"), ("Hiše", "hisa"))
+             if (c := bars(label, rows, kind, ref_label, ref_rows))]
+    if not shown:
+        return ""
+    if main_kind(rows) == "hisa":
+        shown.reverse()
+    if len(shown) == 1:
+        return f'<div class="tabs">{shown[0][1]}</div>'
+    radios = "".join(f'<input type="radio" name="kind-tab" id="tab{i}"{" checked" if i == 0 else ""}>' for i in range(len(shown)))
+    labels = "".join(f'<label for="tab{i}">{w}</label>' for i, (w, _) in enumerate(shown))
+    panels = "".join(f'<div class="panel">{c}</div>' for _, c in shown)
+    return f'<div class="tabs">{radios}<div class="row" role="tablist">{labels}</div><div class="panels">{panels}</div></div>'
+
+
+def pct(a, b):
+    p = (a / b - 1) * 100
+    cls = "up" if p >= 0.5 else "down" if p <= -0.5 else ""
+    return f'<span class="{cls}">{"+" if p > 0 else "−" if p < 0 else ""}{abs(p):.1f} %</span>'.replace(".", ",")
+
+
+def facts(rows, since):
+    """'Label ... value' lines with what the headline figures leave out: change over a year, spread, new builds, age."""
+    before = date.fromordinal(date.fromisoformat(since).toordinal() - RECENT_DAYS).isoformat()
+    out = []
+    for kind, word, words in (("stanovanje", "stanovanj", "stanovanja"), ("hisa", "hiš", "hiše")):
+        k = [s for s in rows if s["kind"] == kind]
+        if len(k) < 8:
+            continue
+        now = [per_m2(s) for s in k if s["day"] >= since]
+        then = [per_m2(s) for s in k if before <= s["day"] < since]
+        if len(now) >= 10 and len(then) >= 10:
+            out.append((f"Sprememba cene {word} na m² v enem letu",
+                        f"{pct(statistics.median(now), statistics.median(then))}<small>{eur(statistics.median(then))} → {eur(statistics.median(now))}</small>"))
+        v = now if len(now) >= 8 else [per_m2(s) for s in k]
+        q = statistics.quantiles(v, n=4)
+        out.append((f"Srednja polovica cen {word}" + (" v zadnjem letu" if v is now else ""),
+                    f"{num(q[0])} – {num(q[2])} €/m²<small>četrtina je bila cenejša, četrtina dražja</small>"))
+        new = [per_m2(s) for s in k if s["new"]]
+        old = [per_m2(s) for s in k if not s["new"]]
+        if len(new) >= 5 and len(old) >= 5:
+            out.append((f"Novogradnje med prodanimi {word}",
+                        f"{round(100 * len(new) / len(k))} %<small>{eur(statistics.median(new))}/m², starejše {eur(statistics.median(old))}/m²</small>"))
+        built = [s["built"] for s in k if s["built"]]
+        if len(built) >= 5:
+            out.append((f"Tipično leto gradnje ({words})", f"{round(statistics.median(built))}"))
+    if not out:
+        return ""
+    return '<h2>V številkah</h2><dl class="facts">' + "".join(f"<div><dt>{a}</dt><dd>{b}</dd></div>" for a, b in out) + "</dl>"
 
 
 def by_year(rows):
@@ -452,7 +514,7 @@ def write(out, path, content, name="index.html"):
 # ---------- whole-site pages ----------
 
 MAP_BINS = (1500, 2500, 3500, 4500, 5500)                                 # €/m² class breaks, kept in step with map.js
-MAP_COLORS = ("#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b")  # one-hue blue ramp, light -> dark
+MAP_COLORS = tuple(color(i / 5) for i in range(6))                         # teal -> yellow -> coral, kept in step with map.js
 
 FAQ = (
     ("Od kod so podatki?",
@@ -478,19 +540,20 @@ def faq():
         f'<details class="faq"><summary>{q}</summary><p>{a}</p></details>' for q, a in FAQ)
 
 
-def home(rows, stats, munis):
+def home(rows, stats, munis, since):
     return page(
         "", "Prodajne cene stanovanj in hiš v Sloveniji – cenenepremicnin.si",
         "Dejanske prodajne cene stanovanj in hiš v Sloveniji po ulicah, krajih in občinah, iz uradne evidence trga nepremičnin. Brezplačno.",
-        f"""<h1>Prodajne cene stanovanj in hiš v Sloveniji</h1>
-<p class="lead">Za koliko so se stanovanja in hiše dejansko prodala, po ulicah, krajih in občinah:
-{sold(len(rows))} od {day(rows[-1]['day'])} do {day(rows[0]['day'])}, iz uradne evidence Geodetske uprave.</p>
+        f"""<section class="hero"><h1>Za koliko so se v resnici prodala stanovanja in hiše<small>Slovenija, po ulicah, krajih in občinah</small></h1>
+<p class="lead"><b>{sold(len(rows))}</b> od {day(rows[-1]['day'])} do {day(rows[0]['day'])}, iz uradne evidence Geodetske uprave.
+Oglasi kažejo, koliko prodajalci želijo. Tu je, koliko so kupci plačali.</p>
 <form class="big-search" action="/" role="search"><input id="q" name="q" type="search" autocomplete="off"
 placeholder="Vpišite ulico, kraj ali občino, npr. Celovška cesta" aria-label="Iskanje"></form>
 <ul id="results" class="results"></ul>
-<p class="maplink"><a href="/zemljevid/">Filtriraj prodaje po kraju, letu, velikosti in ceni →</a></p>
+<p class="maplink"><a href="/zemljevid/">Zemljevid s filtri po letu, velikosti in ceni →</a></p></section>
 {figures(stats)}
-{trend([("Stanovanja", rows, "stanovanje"), ("Hiše", rows, "hisa")])}
+{charts("Slovenija", rows)}
+{facts(rows, since)}
 {sale_table(rows, True, 15, "Zadnje vpisane prodaje", note=False)}
 {places('Občine', munis)}
 {faq()}""",
@@ -649,44 +712,41 @@ def build(out, rows):
                 street_items.append((st_name, st_path, st_rows))
                 indexed = len(st_rows) >= INDEX_MIN
                 where = f"{st_name}, {t}"
-                kind = main_kind(st_rows)
                 write(out, st_path, page(
                     st_path, f"{where}: prodajne cene stanovanj in hiš",
                     f"Za koliko so se dejansko prodala stanovanja in hiše na naslovu {where}: {sold(len(st_rows))} z datumi, velikostmi in cenami na m².",
                     f"<h1>{esc(st_name)}<small>{esc(t)}, občina {esc(m)}</small></h1>{intro('na tej ulici', st_rows)}"
                     f"{figures(summary(st_rows, since))}{comparison('na tej ulici', st_rows, f'v kraju {t}', t_rows, since)}"
-                    f"{map_link(st_rows, st_path)}{trend([(st_name, st_rows, kind), (t, t_rows, kind)])}"
+                    f"{map_link(st_rows, st_path)}{charts(st_name, st_rows, t, t_rows)}{facts(st_rows, since)}"
                     f"{sale_table(st_rows, False)}{by_year(st_rows)}",
                     crumbs=((m, m_path), (t, t_path)), index=indexed))
                 search.append([st_name, t, st_path, len(st_rows)])
                 if indexed:
                     sitemap.append(st_path)
             listing = sale_table(t_rows, False, None if len(t_rows) <= TABLE_MAX else TABLE_MAX)
-            kind = main_kind(t_rows)
             parent = (f"v občini {m}", m_rows, m) if len(t_rows) < 0.8 * len(m_rows) else ("v Sloveniji", rows, "Slovenija")
             write(out, t_path, page(
                 t_path, f"{t}: prodajne cene stanovanj in hiš" + (f" ({m})" if m != t else ""),
                 f"Dejanske prodajne cene nepremičnin v kraju {t}: {sold(len(t_rows))} stanovanj in hiš, cene na m² po ulicah in letih.",
                 f"<h1>{esc(t)}<small>občina {esc(m)}</small></h1>{intro('v kraju ' + t, t_rows)}{figures(summary(t_rows, since))}"
                 f"{comparison(f'v kraju {t}', t_rows, parent[0], parent[1], since)}{map_link(t_rows, t_path)}"
-                f"{trend([(t, t_rows, kind), (parent[2], parent[1], kind)])}"
+                f"{charts(t, t_rows, parent[2], parent[1])}{facts(t_rows, since)}"
                 f"{places('Ulice', street_items)}{listing}{by_year(t_rows)}",
                 crumbs=((m, m_path),), index=len(t_rows) >= INDEX_MIN))
             search.append([t, f"občina {m}" if m != t else "kraj", t_path, len(t_rows)])
             if len(t_rows) >= INDEX_MIN:
                 sitemap.append(t_path)
-        kind = main_kind(m_rows)
         write(out, m_path, page(
             m_path, f"Občina {m}: prodajne cene stanovanj in hiš",
             f"Za koliko se prodajajo stanovanja in hiše v občini {m}: {sold(len(m_rows))}, cene na m² po krajih in letih.",
             f"<h1>Občina {esc(m)}</h1>{intro('v občini ' + m, m_rows)}{figures(summary(m_rows, since))}"
             f"{comparison(f'v občini {m}', m_rows, 'v Sloveniji', rows, since)}{map_link(m_rows, m_path)}"
-            f"{trend([(m, m_rows, kind), ('Slovenija', rows, kind)])}"
+            f"{charts(m, m_rows, 'Slovenija', rows)}{facts(m_rows, since)}"
             f"{places('Kraji', town_items)}{sale_table(m_rows, True, TABLE_MAX)}{by_year(m_rows)}"))
         search.append([m, "občina", m_path, len(m_rows)])
         sitemap.append(m_path)
 
-    write(out, "", home(rows, summary(rows, since), munis))
+    write(out, "", home(rows, summary(rows, since), munis, since))
     write(out, "zemljevid/", map_page(rows))
     write(out, "lestvice/", rankings(rows, munis, all_towns, since))
     write(out, "o-podatkih/", about_data(rows))
